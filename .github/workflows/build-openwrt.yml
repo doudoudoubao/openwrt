@@ -26,23 +26,6 @@ on:
         default: true
         type: boolean
 
-  # 推一个 build-* 标签也会触发构建：
-  #     git tag build-$(date +%Y%m%d) && git push origin build-$(date +%Y%m%d)
-  #
-  # 为什么需要这个：workflow_dispatch（网页上的 Run workflow 按钮）要求 workflow
-  # 文件位于仓库默认分支，特性分支上的它 GitHub 根本看不见。而 push 事件的 workflow
-  # 用的是"被推送 ref 上的文件"，所以在分支合并进 main 之前，标签是唯一能跑起来的方式。
-    # 分支形式的等价触发。有些环境的令牌只允许推送分支、不允许推送 tag ref
-    # （推 tag 会收到 GitHub 的 403），这时用分支名触发：
-    #     git push origin HEAD:refs/heads/build/20260902
-    branches:
-      - 'build/**'
-      - 'claude/build-*'
-
-  # 想让它每周自动出一版新固件，就把下面三行的注释去掉
-  # schedule:
-  #   - cron: '0 20 * * 5'   # 每周六 04:00 (北京时间)
-
 env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt
   REPO_BRANCH: openwrt-24.10
@@ -63,7 +46,7 @@ jobs:
 
     steps:
       - name: 检出本仓库
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 释放磁盘空间
         run: |
@@ -187,7 +170,7 @@ jobs:
 
       - name: 上传固件到 Artifacts
         if: steps.compile.outputs.status == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ByPassWrt-${{ env.DEVICE_NAME }}-${{ env.BUILD_DATE }}
           path: ${{ env.FIRMWARE }}
@@ -255,7 +238,7 @@ jobs:
 
       - name: 上传失败日志
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-logs-${{ github.run_id }}
           path: /tmp/logs
