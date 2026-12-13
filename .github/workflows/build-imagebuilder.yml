@@ -12,7 +12,7 @@ on:
       ib_version:
         description: 'ImmortalWrt 版本'
         required: true
-        default: '24.10.5'
+        default: '24.10.7'
         type: string
       create_release:
         description: '发布到 Release'
@@ -24,7 +24,7 @@ on:
     tags: ['build-*']
 
 env:
-  IB_VERSION: ${{ inputs.ib_version || '24.10.5' }}
+  IB_VERSION: ${{ inputs.ib_version || '24.10.7' }}
   TARGET: x86
   SUBTARGET: '64'
   PROFILE: generic
@@ -44,7 +44,7 @@ jobs:
 
     steps:
       - name: 检出本仓库
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 安装依赖
         run: |
@@ -60,12 +60,13 @@ jobs:
         run: |
           BASE="https://downloads.immortalwrt.org/releases/${IB_VERSION}/targets/${TARGET}/${SUBTARGET}"
           echo "仓库: $BASE"
-          # 文件名里带完整版本号，且 24.10 起用 .tar.zst；从目录索引里取而不是写死
-          IB=$(curl -fsSL --retry 4 --retry-delay 3 "$BASE/" \
-               | grep -oE 'immortalwrt-imagebuilder-[^"]+\.tar\.(zst|xz)' | head -1)
-          [ -n "$IB" ] || { echo "::error::目录索引里找不到 ImageBuilder，检查版本号 ${IB_VERSION}"; exit 1; }
-          echo "文件: $IB"
+          curl -fsSL --retry 4 --retry-delay 3 "$BASE/sha256sums" -o sha256sums
+          IB=$(awk '$2 ~ /^\*?immortalwrt-imagebuilder-[a-zA-Z0-9._-]+\.tar\.(zst|xz)$/ {
+            sub(/^\*/, "", $2); print $2; exit
+          }' sha256sums)
+          [ -n "$IB" ] || { echo "::error::找不到 ImageBuilder 校验记录"; exit 1; }
           curl -fsSL --retry 4 --retry-delay 3 -O "$BASE/$IB"
+          sha256sum --ignore-missing -c sha256sums
           case "$IB" in
             *.tar.zst) tar --zstd -xf "$IB" ;;
             *.tar.xz)  tar -xJf "$IB" ;;
@@ -100,22 +101,20 @@ jobs:
           }
 
           echo "IB_DIR=$PWD/imagebuilder" >> "$GITHUB_ENV"
-          echo "PKG_BASE=https://downloads.immortalwrt.org/releases/${IB_VERSION}/packages/x86_64" >> "$GITHUB_ENV"
 
       - name: 校验软件包清单（防止 Package not found 让整个构建失败）
         run: |
-          # 把官方仓库各 feed 的 Packages 索引拉下来，得到"真实存在的包"全集。
-          # 清单里若有仓库中不存在的包，make image 会直接失败；这里提前剔除并报出来，
-          # 少一两个插件也好过整个固件构建不出来。
+          # 内核模块索引带内核 ABI，必须使用当前 ImageBuilder 配套的仓库。
+          # 下载失败时终止，避免把索引不可用当成缺包而删掉网卡等驱动。
+          set -euo pipefail
+          awk '$1 == "src/gz" && $3 ~ /^https:\/\/downloads\.immortalwrt\.org\/releases\// {print $3}' \
+            "$IB_DIR/repositories.conf" > /tmp/feeds.txt
+          grep -q '/kmods/' /tmp/feeds.txt || { echo "::error::缺少内核模块索引"; exit 1; }
           : > /tmp/available.txt
-          for feed in base luci packages routing telephony; do
-            curl -fsSL --retry 3 "${PKG_BASE}/${feed}/Packages" 2>/dev/null \
-              | awk '/^Package: /{print $2}' >> /tmp/available.txt || echo "  (feed $feed 拉取失败，跳过)"
-          done
-          # 目标专属包（kmod 等）在 target 目录下
-          curl -fsSL --retry 3 \
-            "https://downloads.immortalwrt.org/releases/${IB_VERSION}/targets/${TARGET}/${SUBTARGET}/packages/Packages" \
-            2>/dev/null | awk '/^Package: /{print $2}' >> /tmp/available.txt || true
+          while read -r feed; do
+            curl -fsSL --retry 3 "$feed/Packages" \
+              | awk '/^Package: /{print $2; n++} END{if (!n) exit 1}' >> /tmp/available.txt
+          done < /tmp/feeds.txt
           sort -u /tmp/available.txt -o /tmp/available.txt
           echo "仓库中可用包总数: $(wc -l < /tmp/available.txt)"
 
@@ -222,7 +221,7 @@ jobs:
 
       - name: 上传固件到 Artifacts
         if: steps.build.outputs.status == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ByPassWrt-x86_64-${{ env.BUILD_DATE }}
           path: ${{ env.FIRMWARE }}
